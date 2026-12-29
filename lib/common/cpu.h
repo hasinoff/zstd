@@ -16,6 +16,7 @@
  * https://github.com/facebook/folly/blob/master/folly/CpuId.h
  */
 
+#include "compiler.h"
 #include "mem.h"
 
 #ifdef _MSC_VER
@@ -281,5 +282,44 @@ MEM_STATIC int ZSTD_cpuSupportsApx(void)
     return supported;
 }
 #endif /* DYNAMIC_APXF */
+
+#if !defined(ZSTD_NO_INTRINSICS)
+#if DYNAMIC_SVE2
+#include <errno.h>
+#include <sys/auxv.h>
+
+#ifndef AT_HWCAP
+#  define AT_HWCAP 16
+#endif
+#ifndef AT_HWCAP2
+#  define AT_HWCAP2 26
+#endif
+#ifndef HWCAP_SVE
+#  define HWCAP_SVE (1UL << 22)
+#endif
+#ifndef HWCAP2_SVE2
+#  define HWCAP2_SVE2 (1UL << 1)
+#endif
+
+/* @returns 1 if the CPU and OS support SVE and SVE2, 0 otherwise.
+ * The result is cached; concurrent first calls may each probe, which is
+ * harmless since they all store the same value. */
+MEM_STATIC int ZSTD_cpuSupportsSve2(void)
+{
+    static int cached = -1;
+    int supported = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+    if (UNLIKELY(supported < 0)) {
+        /* getauxval() sets errno = ENOENT when an auxv entry is absent;
+         * preserve the caller's errno across the probe. */
+        int const saved_errno = errno;
+        supported = (getauxval(AT_HWCAP) & (unsigned long)HWCAP_SVE) != 0
+                 && (getauxval(AT_HWCAP2) & (unsigned long)HWCAP2_SVE2) != 0;
+        errno = saved_errno;
+        __atomic_store_n(&cached, supported, __ATOMIC_RELAXED);
+    }
+    return supported;
+}
+#endif /* DYNAMIC_SVE2 */
+#endif /* !ZSTD_NO_INTRINSICS */
 
 #endif /* ZSTD_COMMON_CPU_H */

@@ -22,6 +22,7 @@
 /*-************************************
 *  Includes
 **************************************/
+#include <errno.h>        /* errno, EDOM */
 #include <stdlib.h>       /* free */
 #include <stdio.h>        /* fgets, sscanf */
 #include <string.h>       /* strcmp */
@@ -1814,14 +1815,49 @@ static void test_decompressStreamSplitHeader(unsigned tnb)
     DISPLAYLEVEL(3, "OK \n");
 }
 
+#ifdef ZSTD_MULTITHREAD
+static void* test_histCountThread(void* arg)
+{
+    unsigned count[256];
+#if HIST_WKSP_SIZE_U32
+    unsigned workspace[HIST_WKSP_SIZE_U32];
+#else
+    unsigned workspace[1];
+#endif
+    unsigned iter;
+    for (iter = 0; iter < 16; ++iter) {
+        unsigned maxSym = 255;
+        errno = EDOM;
+        CHECK_EQ(HIST_count_wksp(count, &maxSym, arg, 2048, workspace, HIST_WKSP_SIZE), 8);
+        CHECK_EQ(maxSym, 255);
+        CHECK_EQ(errno, EDOM);
+    }
+    return NULL;
+}
+#endif
+
 static unsigned test_histCountWksp(unsigned seed, unsigned testNb)
 {
     static const unsigned symLowLimits[] =  {   0,  27,   0,   0,  27,  42,   0,   0, 27, 42, 27, 42 };
     static const unsigned symHighLimits[] = { 255, 255, 210, 110,  42,  42, 210, 110, 42, 42, 42, 42 };
     static const unsigned symMaxLimits[] =  { 255, 255, 255, 255, 255, 255, 230, 130, 99, 99, 42, 42 };
-    static const size_t inputSizes[] = { 3367, 1761, 893, 117 };
+    static const size_t inputSizes[] = { 3367, 1761, 893, 241, 240, 239, 117, 65, 64, 63, 17, 16, 15 };
     unsigned workspace[HIST_WKSP_SIZE_U32];
     size_t res, i, is, il;
+
+#ifdef ZSTD_MULTITHREAD
+    DISPLAYLEVEL(3, "test%3u : HIST_count_wksp concurrent dispatch & errno : ", testNb++);
+    {
+        BYTE source[2048];
+        ZSTD_pthread_t threads[4];
+        for (i = 0; i < sizeof(source); ++i) source[i] = (BYTE)i;
+        for (i = 0; i < COUNTOF(threads); ++i)
+            CHECK_EQ(ZSTD_pthread_create(&threads[i], NULL, test_histCountThread, source), 0);
+        for (i = 0; i < COUNTOF(threads); ++i)
+            CHECK_EQ(ZSTD_pthread_join(threads[i]), 0);
+    }
+    DISPLAYLEVEL(3, "OK \n");
+#endif
 
     DISPLAYLEVEL(3, "test%3u : HIST_count_wksp with empty source : ", testNb++);
     {
@@ -1919,7 +1955,18 @@ static unsigned test_histCountWksp(unsigned seed, unsigned testNb)
                     if (expected[i]) break;
                     --realMaxSym;
                 }
+                errno = EDOM;
                 res = HIST_count_wksp(count, &maxSym, source, inputSize, workspace, sizeof(workspace));
+                CHECK_EQ(errno, EDOM);
+                CHECK_EQ(res, maxCount);
+                CHECK_EQ(maxSym, realMaxSym);
+                for (i = 0; i < COUNTOF(expected); ++i) CHECK_EQ(count[i], expected[i]);
+
+                maxSym = symMax;
+                for (i = 0; i <= maxSym; ++i) count[i] = 0x5A5A5A5Au;
+                errno = EDOM;
+                res = HIST_count_simple(count, &maxSym, source, inputSize);
+                CHECK_EQ(errno, EDOM);
                 CHECK_EQ(res, maxCount);
                 CHECK_EQ(maxSym, realMaxSym);
                 for (i = 0; i < COUNTOF(expected); ++i) CHECK_EQ(count[i], expected[i]);
@@ -1927,6 +1974,21 @@ static unsigned test_histCountWksp(unsigned seed, unsigned testNb)
             DISPLAYLEVEL(3, "OK \n");
         }
     }
+
+    DISPLAYLEVEL(3, "test%3u : HIST_count_simple with maxSymbolValue > 255 : ", testNb++);
+    {
+        BYTE source[128];
+        unsigned count[304];
+        unsigned maxSym = 299;
+        for (i = 0; i < sizeof(source); ++i) source[i] = (BYTE)(i & 63);
+        memset(count, 0xFF, sizeof(count));
+        CHECK_EQ(HIST_count_simple(count, &maxSym, source, sizeof(source)), 2);
+        CHECK_EQ(maxSym, 63);
+        for (i = 0; i < 64; ++i) CHECK_EQ(count[i], 2);
+        for (i = 64; i <= 299; ++i) CHECK_EQ(count[i], 0);
+        for (i = 300; i < COUNTOF(count); ++i) CHECK_EQ(count[i], ~0u);
+    }
+    DISPLAYLEVEL(3, "OK \n");
 
     return testNb;
 }

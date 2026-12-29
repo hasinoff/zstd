@@ -191,6 +191,15 @@ The file structure is designed to make this selection manually achievable for an
   Setting this macro will either force to generate the BMI2 dispatcher (1)
   or prevent it (0). It overrides automatic detection.
 
+- The build macro `DYNAMIC_SVE2` can be set to 1 or 0 to control runtime
+  AArch64 SVE2 dispatch (currently used by histogram counting). By default, it
+  is enabled automatically on hosted, little-endian Linux/Android AArch64 with
+  Clang >= 15 or GCC >= 14 when SVE2 is not already required at compile time,
+  and disabled under `ZSTD_NO_INTRINSICS`, `ZSTD_LINUX_KERNEL`, kernel builds,
+  freestanding builds (`-ffreestanding`), and `ZSTD_LIB_MINIFY`. Pass
+  `-DDYNAMIC_SVE2=0` for `-nostdlib` builds that keep hosted headers without
+  `getauxval()`.
+
 - The build macro `ZSTD_NO_UNUSED_FUNCTIONS` can be defined to hide the definitions of functions
   that zstd does not use. Not all unused functions are hidden, but they can be if needed.
   Currently, this macro will hide function definitions in FSE and HUF that use an excessive

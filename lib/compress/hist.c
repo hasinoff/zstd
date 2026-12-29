@@ -15,14 +15,35 @@
 
 /* --- dependencies --- */
 #include "../common/mem.h"             /* U32, BYTE, etc. */
+#include "../common/cpu.h"             /* ZSTD_cpuSupportsSve2 */
 #include "../common/debug.h"           /* assert, DEBUGLOG */
 #include "../common/error_private.h"   /* ERROR */
 #include "hist.h"
 
 #if defined(ZSTD_ARCH_ARM_SVE2)
-#define HIST_FAST_THRESHOLD 500
+#  define HIST_FAST_THRESHOLD 500
+#  define HIST_HAS_SVE2 1
+#  define HIST_SVE2_TARGET
+#  define HIST_USE_SVE2() 1
+#elif defined(ZSTD_NO_INTRINSICS)
+#  define HIST_FAST_THRESHOLD 1500
+#  define HIST_HAS_SVE2 0
+#elif DYNAMIC_SVE2
+#  define HIST_FAST_THRESHOLD 1500
+#  define HIST_HAS_SVE2 1
+#  define HIST_SVE2_TARGET SVE2_TARGET_ATTRIBUTE
+#  define HIST_USE_SVE2() ZSTD_cpuSupportsSve2()
 #else
-#define HIST_FAST_THRESHOLD 1500
+#  define HIST_FAST_THRESHOLD 1500
+#  define HIST_HAS_SVE2 0
+#endif
+
+typedef enum { trustInput, checkMaxSymbolValue } HIST_checkInput_e;
+
+#if HIST_HAS_SVE2
+static HIST_SVE2_TARGET size_t HIST_count_sve2(
+    unsigned* count, unsigned* maxSymbolValuePtr,
+    const void* source, size_t sourceSize, HIST_checkInput_e check);
 #endif
 
 
@@ -50,6 +71,13 @@ unsigned HIST_count_simple(unsigned* count, unsigned* maxSymbolValuePtr,
     unsigned maxSymbolValue = *maxSymbolValuePtr;
     unsigned largestCount=0;
 
+#if HIST_HAS_SVE2
+    /* On Arm Neoverse N3/V2, SVE2 beats scalar above ~32 B even for 3-pass
+     * full-byte ranges; 64 B keeps headroom against tiny-buffer overhead. */
+    if (srcSize >= 64 && maxSymbolValue <= 255 && HIST_USE_SVE2())
+        return (unsigned)HIST_count_sve2(count, maxSymbolValuePtr, src, srcSize, trustInput);
+#endif
+
     ZSTD_memset(count, 0, (maxSymbolValue+1) * sizeof(*count));
     if (srcSize==0) { *maxSymbolValuePtr = 0; return 0; }
 
@@ -69,16 +97,14 @@ unsigned HIST_count_simple(unsigned* count, unsigned* maxSymbolValuePtr,
     return largestCount;
 }
 
-typedef enum { trustInput, checkMaxSymbolValue } HIST_checkInput_e;
-
-#if defined(ZSTD_ARCH_ARM_SVE2)
+#if HIST_HAS_SVE2
 /* U16 counters fit up to ((1U << 16) - 16) = 65520 bytes (rounded down to a
  * multiple of 16 for tail zero-padding). Tile to 32 KiB so multi-pass scans
  * stay resident in a 64 KiB L1D cache across passes. */
 #define HIST_SVE2_MAX_CHUNK_SIZE (32U << 10)
-FORCE_INLINE_TEMPLATE size_t min_size(size_t a, size_t b) { return a < b ? a : b; }
+FORCE_INLINE_TEMPLATE HIST_SVE2_TARGET size_t min_size(size_t a, size_t b) { return a < b ? a : b; }
 
-static
+static HIST_SVE2_TARGET
 svuint16_t HIST_count_6_sve2(const BYTE* const src, size_t size, U32* const dst,
                              const svuint8_t c0, const svuint8_t c1,
                              const svuint8_t c2, const svuint8_t c3,
@@ -178,7 +204,7 @@ svuint16_t HIST_count_6_sve2(const BYTE* const src, size_t size, U32* const dst,
     return svmax_u16_x(vl128, hh0, hh8);
 }
 
-static size_t HIST_count_sve2_chunk(unsigned* count, unsigned* maxSymbolValuePtr,
+static HIST_SVE2_TARGET size_t HIST_count_sve2_chunk(unsigned* count, unsigned* maxSymbolValuePtr,
                                    const void* source, size_t sourceSize,
                                    HIST_checkInput_e check)
 {
@@ -313,7 +339,7 @@ static size_t HIST_count_sve2_chunk(unsigned* count, unsigned* maxSymbolValuePtr
     }
 }
 
-static size_t HIST_count_sve2(unsigned* count, unsigned* maxSymbolValuePtr,
+static HIST_SVE2_TARGET size_t HIST_count_sve2(unsigned* count, unsigned* maxSymbolValuePtr,
                               const void* source, size_t sourceSize,
                               HIST_checkInput_e check)
 {
@@ -447,6 +473,10 @@ size_t HIST_countFast_wksp(unsigned* count, unsigned* maxSymbolValuePtr,
 #else
     if ((size_t)workSpace & 3) return ERROR(GENERIC);  /* must be aligned on 4-bytes boundaries */
     if (workSpaceSize < HIST_WKSP_SIZE) return ERROR(workSpace_tooSmall);
+#  if HIST_HAS_SVE2
+    if (HIST_USE_SVE2())
+        return HIST_count_sve2(count, maxSymbolValuePtr, source, sourceSize, trustInput);
+#  endif
     return HIST_count_parallel_wksp(count, maxSymbolValuePtr, source, sourceSize, trustInput, (U32*)workSpace);
 #endif
 }
@@ -464,8 +494,13 @@ size_t HIST_count_wksp(unsigned* count, unsigned* maxSymbolValuePtr,
 #else
     if ((size_t)workSpace & 3) return ERROR(GENERIC);  /* must be aligned on 4-bytes boundaries */
     if (workSpaceSize < HIST_WKSP_SIZE) return ERROR(workSpace_tooSmall);
-    if (*maxSymbolValuePtr < 255)
+    if (*maxSymbolValuePtr < 255) {
+#  if HIST_HAS_SVE2
+        if (HIST_USE_SVE2())
+            return HIST_count_sve2(count, maxSymbolValuePtr, source, sourceSize, checkMaxSymbolValue);
+#  endif
         return HIST_count_parallel_wksp(count, maxSymbolValuePtr, source, sourceSize, checkMaxSymbolValue, (U32*)workSpace);
+    }
 #endif
     *maxSymbolValuePtr = 255;
     return HIST_countFast_wksp(count, maxSymbolValuePtr, source, sourceSize, workSpace, workSpaceSize);

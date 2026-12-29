@@ -147,6 +147,9 @@
 #  define APXF_TARGET_ATTRIBUTE TARGET_ATTRIBUTE("lzcnt,bmi,bmi2")
 #endif
 
+/* Target attribute for AArch64 SVE2 dynamic dispatch. */
+#define SVE2_TARGET_ATTRIBUTE TARGET_ATTRIBUTE("+sve,+sve2")
+
 /* prefetch
  * PREFETCH_L1(ptr) / PREFETCH_L2(ptr) take a `const void*`.
  * `ptr` is only used as an address hint: it may point anywhere,
@@ -263,7 +266,7 @@
 #  elif defined(ZSTD_ARCH_ARM_NEON)
 #    include <arm_neon.h>
 #  endif
-#  if defined(ZSTD_ARCH_ARM_SVE) || defined(ZSTD_ARCH_ARM_SVE2)
+#  if defined(ZSTD_ARCH_ARM_SVE) || defined(ZSTD_ARCH_ARM_SVE2) || DYNAMIC_SVE2
 #    include <arm_sve.h>
 #  endif
 #  if defined(ZSTD_ARCH_RISCV_RVV)

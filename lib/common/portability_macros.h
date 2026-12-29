@@ -131,6 +131,51 @@
 #  endif
 #endif
 
+/* Normalize an empty -DDYNAMIC_SVE2= definition to 0 so `#if DYNAMIC_SVE2`
+ * remains valid under strict C90 preprocessing.
+ */
+#if defined(DYNAMIC_SVE2)
+#  if (~(~DYNAMIC_SVE2 + 0) == 0 && ~(~DYNAMIC_SVE2 + 1) == 1)
+#    undef DYNAMIC_SVE2
+#    define DYNAMIC_SVE2 0
+#  endif
+#endif
+
+/* Enable runtime SVE2 dispatch based on the CPU and OS auxiliary vector.
+ * Enabled for clang >=15 & gcc >=14 on hosted, little-endian Linux/Android
+ * AArch64 when SVE2 isn't enabled at compile time.
+ * TARGET_ATTRIBUTE must be enabled wherever this is (see compiler.h).
+ * Disabled in kernel, freestanding, big-endian, and no-intrinsics builds.
+ */
+#ifndef DYNAMIC_SVE2
+#  if defined(ZSTD_LINUX_KERNEL)
+#    define DYNAMIC_SVE2 0
+#  elif defined(ZSTD_NO_INTRINSICS)
+#    define DYNAMIC_SVE2 0
+#  elif defined(__KERNEL__)
+#    define DYNAMIC_SVE2 0
+#  elif ((defined(__clang__) && __has_attribute(__target__) && (__clang_major__ >= 15)) \
+      || (defined(__GNUC__) && !defined(__clang__) && (__GNUC__ >= 14))) \
+      && defined(__aarch64__) && defined(__linux__) \
+      && !defined(__AARCH64EB__) \
+      && (!defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) \
+      && defined(__STDC_HOSTED__) && __STDC_HOSTED__ \
+      && (!defined(__ANDROID__) || __ANDROID_API__ >= 18) \
+      && !defined(__ARM_FEATURE_SVE2)
+#    ifdef __has_include
+#      if __has_include(<arm_sve.h>) && __has_include(<sys/auxv.h>)
+#        define DYNAMIC_SVE2 1
+#      else
+#        define DYNAMIC_SVE2 0
+#      endif
+#    else
+#      define DYNAMIC_SVE2 0
+#    endif
+#  else
+#    define DYNAMIC_SVE2 0
+#  endif
+#endif
+
 /*
  * The Linux kernel importer consumes the outer guard while preserving the
  * distinction below. Normal x86 kernel objects can use the kernel CPU-feature
