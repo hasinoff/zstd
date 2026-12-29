@@ -1969,10 +1969,11 @@ static void test_histCountOverflowCase(const BYTE* source, size_t sourceSize,
 
 static void test_histCountOverflow(unsigned testNb)
 {
-    /* The SVE2 histogram counts in chunks of 65520 bytes. Cover the sizes
-     * around 1 and 2 chunks, 16-bit wraparound, and a 4-chunk input. */
+    /* The SVE2 histogram counts in chunks of 32768 bytes (32 KiB). Cover sizes
+     * around the 32 KiB chunk boundary, 16-bit counter wraparound, and
+     * multi-chunk merges. */
     static const size_t sizes[] = {
-        65519, 65520, 65521, 65536, 131040, 131041, 131072, 196625
+        32767, 32768, 32769, 65519, 65520, 65521, 65536, 131040, 131041, 131072, 196625
     };
     static const unsigned symbols[] = { 0, 63, 64, 159, 160, 255 };
     size_t const capacity = sizes[COUNTOF(sizes) - 1];
@@ -2004,7 +2005,14 @@ static void test_histCountOverflow(unsigned testNb)
         test_histCountOverflowCase(source, capacity, 255);
     }
 
-    /* Per-chunk max symbols that rise and then fall. */
+    /* Per-chunk max symbols that rise and then fall across 32 KiB chunks. */
+    memset(source, 1, 32768);
+    memset(source + 32768, 120, 32768);
+    memset(source + 65536, 255, 32768);
+    memset(source + 98304, 0, capacity - 98304);
+    test_histCountOverflowCase(source, capacity, 255);
+
+    /* Per-chunk max symbols across 65520-byte offsets as well. */
     memset(source, 1, 65520);
     memset(source + 65520, 255, 65520);
     memset(source + 131040, 0, capacity - 131040);

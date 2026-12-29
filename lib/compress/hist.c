@@ -72,9 +72,10 @@ unsigned HIST_count_simple(unsigned* count, unsigned* maxSymbolValuePtr,
 typedef enum { trustInput, checkMaxSymbolValue } HIST_checkInput_e;
 
 #if defined(ZSTD_ARCH_ARM_SVE2)
-/* U16 counters must hold even an all-identical chunk. Round the limit down
- * to 16 bytes so zero-padding the final vector cannot overflow them. */
-#define HIST_SVE2_MAX_CHUNK_SIZE ((1U << 16) - 16)
+/* U16 counters fit up to ((1U << 16) - 16) = 65520 bytes (rounded down to a
+ * multiple of 16 for tail zero-padding). Tile to 32 KiB so multi-pass scans
+ * stay resident in a 64 KiB L1D cache across passes. */
+#define HIST_SVE2_MAX_CHUNK_SIZE (32U << 10)
 FORCE_INLINE_TEMPLATE size_t min_size(size_t a, size_t b) { return a < b ? a : b; }
 
 static
